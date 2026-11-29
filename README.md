@@ -107,6 +107,8 @@ Makes every view name belong to **its own view**, so dragging a view moves its n
    - plus a `SCALE 1:2` line when the view scale differs from the sheet scale;
    - Century Gothic 13 pt, black, on the **Text** layer.
 
+4. **Scale:** the sheet scale is set to the scale most views use (the views keep their size), so only views at another scale get a `SCALE` line. Existing names are corrected too: a `SCALE` line is removed from views at the sheet scale and added to views at another scale.
+
 Section and detail views are skipped (SOLIDWORKS names them itself). Safe to run again. The drawing is not saved.
 
 Tested on SOLIDWORKS 2026.
@@ -131,6 +133,8 @@ Fills in the title block (bottom right table) of every sheet from a **template f
    The label is the heading printed in the title block (without the colon). The value is fixed text and/or fields filled in from SOLIDWORKS: `{partname}`, `{material}`, `{mass}` (kg), `{date}` (yyyy/mm/dd), `{sheet}` (01, 02, ...), `{sheets}`, `{scale}`, `{sheetsize}`, `{filename}`.
 2. Open a drawing and run the macro. If no template is found, it asks you to pick one.
 3. For each label it finds the heading in the title block and fills the box next to it (right of it or below it), keeping that box's font. If the text is too long for the box, it is made smaller until it fits (also for text that was already there).
+
+It also sets the **sheet scale** (the title block's Drawing Scale) to the scale most views use, so a drawing doesn't keep the template's default (e.g. 1:10). The views keep their size.
 
 With `REMOVE PROJECTION = yes` in the template it also clears the **THIRD ANGLE** text and the projection symbol from the Projection Method box.
 

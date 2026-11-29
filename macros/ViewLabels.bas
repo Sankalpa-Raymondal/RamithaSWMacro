@@ -13,6 +13,9 @@ Attribute VB_Name = "ViewLabels1"
 '      plus "SCALE 1:2" when the view scale differs from the sheet scale.
 '      Century Gothic 13 pt, black, on the "Text" layer.
 '   Section and detail views are skipped (SOLIDWORKS labels them itself).
+'   3. The sheet scale is set to the scale most views use (views keep their size), and a
+'      "SCALE a:b" line is only written for views at another scale - existing names are
+'      corrected too.
 ' Works on the current sheet. The drawing is not saved.
 
 Option Explicit
@@ -36,6 +39,10 @@ Sub main()
     If swModel.GetType <> 3 Then
         MsgBox "The active document is not a drawing.", vbExclamation, TITLE: Exit Sub
     End If
+
+    ' ---- sheet scale = the scale most views use ----
+    Dim scaleMsg As String, fixedScale As Long
+    scaleMsg = UseCommonScale()
 
     ' ---- views of the current sheet and their outlines (sheet mm) ----
     Dim v As Object, o As Variant
@@ -85,6 +92,14 @@ Sub main()
         If best >= 0 Then
             If Not vHas(best) Then
                 vHas(best) = True
+                Dim oldTxt As String, newTxt As String
+                oldTxt = lbl(i).GetText
+                newTxt = ScaleFixed(oldTxt, vw(best))
+                If newTxt <> Replace(Replace(Replace(oldTxt, vbCrLf, vbLf), vbCr, vbLf), vbLf, vbCrLf) Then
+                    lbl(i).SetText newTxt
+                    fixedScale = fixedScale + 1
+                    report = report & vbCrLf & "  scale line fixed:  " & Replace(newTxt, vbCrLf, " / ")
+                End If
                 If lOwner(i) = vw(best).Name Then
                     kept = kept + 1
                 Else
@@ -110,8 +125,9 @@ Sub main()
 
     swModel.ClearSelection2 True
     swModel.GraphicsRedraw2
-    MsgBox moved & " view name(s) moved into their own view, " & made & " added, " & kept & " already correct." & _
-           report & vbCrLf & vbCrLf & "Save the drawing to keep the changes.", vbInformation, TITLE
+    If scaleMsg <> "" Then report = vbCrLf & "  sheet scale:  " & scaleMsg & " (the scale most views use)" & report
+    MsgBox moved & " view name(s) moved into their own view, " & made & " added, " & kept & " already in place, " & _
+           fixedScale & " scale line(s) fixed." & report & vbCrLf & vbCrLf & "Save the drawing to keep the changes.", vbInformation, TITLE
     Exit Sub
 failed:
     MsgBox "Stopped by an error: " & Err.Description & " (" & Err.Number & ")", vbExclamation, TITLE
@@ -130,10 +146,12 @@ Private Function FirstLine(t As String) As String
 End Function
 
 ' index of the view whose outline is closest to (x, y) mm, or -1 if none within MAX_DIST
+' (section and detail views are left out)
 Private Function NearestView(x As Double, y As Double) As Long
     Dim i As Long, dx As Double, dy As Double, d As Double, bestD As Double
     NearestView = -1: bestD = MAX_DIST
     For i = 0 To nv - 1
+        If vw(i).Type = 2 Or vw(i).Type = 3 Then GoTo nextView   ' section / detail: SOLIDWORKS labels them
         dx = 0: dy = 0
         If x < vx0(i) Then
             dx = vx0(i) - x
@@ -145,8 +163,10 @@ Private Function NearestView(x As Double, y As Double) As Long
         ElseIf y > vy1(i) Then
             dy = y - vy1(i)
         End If
-        d = Sqr(dx * dx + dy * dy)
+        d = dx * dx + dy * dy
+        If d > 0 Then d = Sqr(d) Else d = 0
         If d <= bestD Then bestD = d: NearestView = i
+nextView:
     Next i
 End Function
 
@@ -281,3 +301,86 @@ Private Sub AddLabel(v As Object, nm As String, idx As Long)
     a.SetPosition2 (vx0(idx) + vx1(idx)) / 2000, y / 1000, 0
     swModel.ClearSelection2 True
 End Sub
+
+' ---------------------------------------------------------------------------------------
+' Text of a view name with its SCALE line made right for view v: no SCALE line when the view
+' is at the sheet scale, "SCALE a:b" when it is not. Other lines are kept.
+Private Function ScaleFixed(txt As String, v As Object) As String
+    Dim ln As Variant, i As Long, out As String, hasLine As Boolean, wantLine As Boolean
+    Dim r As Variant, sp As Variant, want As String, keep As String
+    r = v.ScaleRatio: sp = swModel.GetCurrentSheet.GetProperties2
+    wantLine = Abs(r(0) / r(1) - sp(2) / sp(3)) > 0.000001
+    want = "SCALE " & Fmt(r(0)) & ":" & Fmt(r(1))
+    ln = Split(Replace(Replace(txt, vbCrLf, vbLf), vbCr, vbLf), vbLf)
+    For i = LBound(ln) To UBound(ln)
+        keep = ln(i)
+        If UCase(Left(Trim(ln(i)), 5)) = "SCALE" Then
+            hasLine = True
+            If Not wantLine Then
+                keep = vbNullChar                          ' drop it
+            ElseIf Replace(UCase(ln(i)), " ", "") <> Replace(UCase(want), " ", "") Then
+                keep = want                                ' wrong numbers
+            End If
+        End If
+        If keep <> vbNullChar Then out = out & IIf(out = "", "", vbCrLf) & keep
+    Next i
+    If wantLine And Not hasLine Then out = out & vbCrLf & want
+    ScaleFixed = out
+End Function
+
+' Sheet scale = the scale most views use (detail views not counted). Views keep their size:
+' a view that followed the old sheet scale is pinned to its own scale first, and views at the
+' new sheet scale are set to "use sheet scale". Returns e.g. "1:10 -> 1:4", or "" if unchanged.
+Private Function UseCommonScale() As String
+    Dim v As Object, vs() As Object, r As Variant, n As Long, i As Long, j As Long
+    Dim sn() As Double, sd() As Double, sc() As Long, ns As Long, best As Long, found As Boolean
+    ReDim vs(0): ReDim sn(0): ReDim sd(0): ReDim sc(0)
+    Set v = swModel.GetFirstView.GetNextView
+    Do While Not v Is Nothing
+        ReDim Preserve vs(n): Set vs(n) = v: n = n + 1
+        If v.Type <> 3 Then
+            r = v.ScaleRatio
+            found = False
+            For j = 0 To ns - 1
+                If Abs(sn(j) / sd(j) - r(0) / r(1)) < 0.000001 Then sc(j) = sc(j) + 1: found = True: Exit For
+            Next j
+            If Not found Then
+                ReDim Preserve sn(ns): ReDim Preserve sd(ns): ReDim Preserve sc(ns)
+                sn(ns) = r(0): sd(ns) = r(1): sc(ns) = 1: ns = ns + 1
+            End If
+        End If
+        Set v = v.GetNextView
+    Loop
+    If ns = 0 Then Exit Function
+    best = 0
+    For j = 1 To ns - 1
+        If sc(j) > sc(best) Then best = j
+    Next j
+
+    Dim sh As Object, sp As Variant
+    Set sh = swModel.GetCurrentSheet
+    sp = sh.GetProperties2
+    If Abs(sp(2) / sp(3) - sn(best) / sd(best)) > 0.000001 Then
+        For i = 0 To n - 1                                ' pin views that follow the sheet scale
+            If vs(i).UseSheetScale Then
+                r = vs(i).ScaleRatio
+                vs(i).UseSheetScale = False
+                vs(i).ScaleRatio = r
+            End If
+        Next i
+        sh.SetProperties2 sp(0), sp(1), sn(best), sd(best), CBool(sp(4)), sp(5), sp(6), True
+        UseCommonScale = ScaleText(sp(2), sp(3)) & " -> " & ScaleText(sn(best), sd(best))
+    End If
+    For i = 0 To n - 1                                    ' views at the sheet scale follow it
+        r = vs(i).ScaleRatio
+        If Abs(r(0) / r(1) - sn(best) / sd(best)) < 0.000001 And Not vs(i).UseSheetScale Then vs(i).UseSheetScale = True
+    Next i
+End Function
+
+Private Function ScaleText(a As Variant, b As Variant) As String
+    ScaleText = NumText(a) & ":" & NumText(b)
+End Function
+
+Private Function NumText(x As Variant) As String
+    If Abs(x - Round(x)) < 0.000001 Then NumText = CStr(Round(x)) Else NumText = CStr(x)
+End Function

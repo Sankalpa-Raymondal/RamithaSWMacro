@@ -11,6 +11,8 @@
 '   - For each label it finds the "Label:" heading in the title block and fills the box
 '     next to it (just right of the heading, or just below it).
 '   - Only EMPTY boxes are filled, unless the template says  OVERWRITE = yes.
+'   - The sheet scale (shown in the title block) is set to the scale most views use;
+'     the views keep their size.
 ' The drawing is not saved.
 
 Option Explicit
@@ -74,12 +76,14 @@ Sub main()
     ReadModelInfo
 
     ' ---- every sheet ----
-    Dim names As Variant, startSheet As String, i As Long, report As String, filled As Long
+    Dim names As Variant, startSheet As String, i As Long, report As String, filled As Long, scaleMsg As String
     names = swModel.GetSheetNames
     startSheet = swModel.GetCurrentSheet.GetName
     For i = LBound(names) To UBound(names)
         swModel.ActivateSheet names(i)
-        report = report & vbCrLf & names(i) & ":" & FillSheet(i - LBound(names) + 1, UBound(names) - LBound(names) + 1, filled)
+        scaleMsg = UseCommonScale()
+        If scaleMsg <> "" Then scaleMsg = vbCrLf & "  Sheet scale:  " & scaleMsg & " (the scale most views use)"
+        report = report & vbCrLf & names(i) & ":" & scaleMsg & FillSheet(i - LBound(names) + 1, UBound(names) - LBound(names) + 1, filled)
     Next i
     swModel.ActivateSheet startSheet
     swModel.ForceRebuild3 False
@@ -402,4 +406,62 @@ Private Function PickFile(filterName As String, pattern As String, dlgTitle As S
     ofn.flags = &H80000 Or &H1000 Or &H800 Or &H4        ' explorer, must exist, hide read-only
     If GetOpenFileName(ofn) = 0 Then Exit Function
     PickFile = Left(ofn.lpstrFile, InStr(ofn.lpstrFile, vbNullChar) - 1)
+End Function
+
+' ---------------------------------------------------------------------------------------
+' Sheet scale = the scale most views use (detail views not counted). Views keep their size:
+' a view that followed the old sheet scale is pinned to its own scale first, and views at the
+' new sheet scale are set to "use sheet scale". Returns e.g. "1:10 -> 1:4", or "" if unchanged.
+Private Function UseCommonScale() As String
+    Dim v As Object, vs() As Object, r As Variant, n As Long, i As Long, j As Long
+    Dim sn() As Double, sd() As Double, sc() As Long, ns As Long, best As Long, found As Boolean
+    ReDim vs(0): ReDim sn(0): ReDim sd(0): ReDim sc(0)
+    Set v = swModel.GetFirstView.GetNextView
+    Do While Not v Is Nothing
+        ReDim Preserve vs(n): Set vs(n) = v: n = n + 1
+        If v.Type <> 3 Then
+            r = v.ScaleRatio
+            found = False
+            For j = 0 To ns - 1
+                If Abs(sn(j) / sd(j) - r(0) / r(1)) < 0.000001 Then sc(j) = sc(j) + 1: found = True: Exit For
+            Next j
+            If Not found Then
+                ReDim Preserve sn(ns): ReDim Preserve sd(ns): ReDim Preserve sc(ns)
+                sn(ns) = r(0): sd(ns) = r(1): sc(ns) = 1: ns = ns + 1
+            End If
+        End If
+        Set v = v.GetNextView
+    Loop
+    If ns = 0 Then Exit Function
+    best = 0
+    For j = 1 To ns - 1
+        If sc(j) > sc(best) Then best = j
+    Next j
+
+    Dim sh As Object, sp As Variant
+    Set sh = swModel.GetCurrentSheet
+    sp = sh.GetProperties2
+    If Abs(sp(2) / sp(3) - sn(best) / sd(best)) > 0.000001 Then
+        For i = 0 To n - 1                                ' pin views that follow the sheet scale
+            If vs(i).UseSheetScale Then
+                r = vs(i).ScaleRatio
+                vs(i).UseSheetScale = False
+                vs(i).ScaleRatio = r
+            End If
+        Next i
+        sh.SetProperties2 sp(0), sp(1), sn(best), sd(best), CBool(sp(4)), sp(5), sp(6), True
+        UseCommonScale = ScaleText(sp(2), sp(3)) & " -> " & ScaleText(sn(best), sd(best))
+    End If
+    For i = 0 To n - 1                                    ' views at the sheet scale follow it
+        r = vs(i).ScaleRatio
+        If Abs(r(0) / r(1) - sn(best) / sd(best)) < 0.000001 And Not vs(i).UseSheetScale Then vs(i).UseSheetScale = True
+    Next i
+End Function
+
+Private Function ScaleText(a As Variant, b As Variant) As String
+    ScaleText = NumText(a) & ":" & NumText(b)
+End Function
+
+Private Function NumText(x As Variant) As String
+    If Abs(x - Round(x)) < 0.000001 Then NumText = CStr(Round(x)) Else NumText = CStr(x)
 End Function
