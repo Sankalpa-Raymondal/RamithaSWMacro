@@ -11,7 +11,7 @@ SOLIDWORKS macros for engineering drawings.
 | [UpdateSheetNumber](#updatesheetnumber) | Writes the sheet number (01, 02, ...) into the title block of every sheet |
 | [ViewLabels](#viewlabels) | Makes every view name belong to its own view (so it moves with it) and adds missing names |
 | [FillTitleBlock](#filltitleblock) | Fills the title block from a template file (`TitleBlockTemplate.txt`) |
-| [CutPartViews](#cutpartviews) | Adds a picture (shaded isometric view) of every cut part of a welded multibody part, with its quantity |
+| [CutPartViews](#cutpartviews) | Adds a view of every cut part of a welded multibody part (flat pattern for sheet metal, hidden lines removed), with its quantity |
 
 Each macro comes as three files in the `macros` folder:
 
@@ -147,13 +147,15 @@ Tested on SOLIDWORKS 2026.
 
 > The `.swp` for this macro isn't in the repository yet. Until it is, run `CutPartViews.swb` (Tools → Macro → Run, file type *SW VBA Macros (\*.swp; \*.swb)*).
 
-Puts a picture of **every cut part** on the drawing, so whoever welds the part can see each piece that goes into it. For multibody parts: weldments, multibody sheet metal, or plain multibody parts.
+Puts a view of **every cut part** on the drawing, so whoever welds the part can see each piece that goes into it. For multibody parts: weldments, multibody sheet metal, or plain multibody parts.
 
 1. Open the drawing of the part and run the macro.
 2. Each **cut-list item** becomes one cut part. Identical bodies are one item with a quantity. A multibody part without a cut list gets one picture per solid body.
-3. For each cut part it adds an **isometric view showing only that body**, *Shaded with Edges*, named `Cut Part 1`, `Cut Part 2`, …
+3. For each cut part it adds a view **showing only that body**, with **hidden lines removed**, named `Cut Part 1`, `Cut Part 2`, …
+   - **Sheet metal:** the **flat pattern** of the body, with its bend lines and bend notes. If the body has no flat-pattern configuration yet, SOLIDWORKS adds one to the part, just as it does when you make the view by hand.
+   - **Anything else** (weldment members, plain bodies): an isometric view.
 4. Each view gets a label that belongs to the view, so it moves with it: `CUT PART 1` / `QTY: 2`, plus `SCALE 1:3` when the view isn't at the sheet scale. Century Gothic 13 pt, black, on the **Text** layer.
-5. The views are placed in **empty space** on the current sheet, inside the border and clear of the other views, their dimensions, the notes and the title block. If they don't fit, a smaller scale is used for all of them. If they still don't fit, they're put to the right of the sheet for you to drag into place.
+5. The views are placed in **empty space** on the current sheet, inside the border and clear of the other views, their dimensions, the bend notes, the other notes and the title block. If they don't fit, a smaller scale is used for all of them. If they still don't fit, they're put to the right of the sheet for you to drag into place.
 
 Run it again after changing the part: it asks before replacing the old `Cut Part` views. A message lists the cut parts and their quantities. The drawing is not saved.
 

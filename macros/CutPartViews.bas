@@ -1,13 +1,17 @@
 Attribute VB_Name = "CutPartViews1"
 ' CutPartViews - SOLIDWORKS drawing macro
 '
-' Puts a picture (isometric view) of every cut part of a multibody part on the drawing, so
-' the welder can see each piece that is welded together.
+' Puts a view of every cut part of a multibody part on the drawing, so the welder can see
+' each piece that is welded together.
 '   1. Reads the part shown on the drawing. Every cut-list item (sheet metal or weldment)
 '      is one cut part; identical bodies are one item with a quantity. A plain multibody
 '      part without a cut list gets one picture per solid body.
-'   2. For each cut part it adds an isometric view that shows only that body,
-'      Shaded with Edges, named "Cut Part 1", "Cut Part 2", ...
+'   2. For each cut part it adds a view that shows only that body, with hidden lines
+'      removed, named "Cut Part 1", "Cut Part 2", ...:
+'        sheet metal: the FLAT PATTERN of the body (with its bend lines and bend notes);
+'        anything else (weldment members, plain bodies): an isometric view.
+'      For a sheet metal body that has no flat pattern configuration yet, SOLIDWORKS adds
+'      one to the part (as it does when you make the flat pattern view by hand).
 '   3. Each view gets a label that belongs to the view (moves with it):
 '        CUT PART 1
 '        QTY: 2
@@ -67,11 +71,15 @@ Sub main()
         swModel.ClearSelection2 True
     End If
 
-    ' ---- the part shown on the drawing ----
+    ' ---- the part shown on the drawing, and a (folded) view of it to pick bodies in ----
+    Dim baseView As Object
     Set swPart = Nothing
     Set v = swModel.GetFirstView.GetNextView
     Do While Not v Is Nothing
-        If Not v.ReferencedDocument Is Nothing Then Set swPart = v.ReferencedDocument: Exit Do
+        If Not v.ReferencedDocument Is Nothing Then
+            If swPart Is Nothing Then Set swPart = v.ReferencedDocument
+            If Not v.IsFlatPatternView Then Set baseView = v: Exit Do
+        End If
         Set v = v.GetNextView
     Loop
     If swPart Is Nothing Then
@@ -97,24 +105,45 @@ Sub main()
     FindBorder sw, sh, sheetScale
     CollectObstacles sw, sh
 
-    ' ---- one isometric view per cut part, made beside the sheet ----
+    ' ---- one view per cut part, made beside the sheet ----
     Dim vw() As Object, w0() As Double, h0() As Double, nl() As Long, o As Variant, arr(0) As Object
+    Dim ox() As Double, oy() As Double, flat() As Boolean, sd As Object, x As Double
     ReDim vw(n - 1): ReDim w0(n - 1): ReDim h0(n - 1): ReDim nl(n - 1)
+    ReDim ox(n - 1): ReDim oy(n - 1): ReDim flat(n - 1)
     For i = 0 To n - 1
-        Set vw(i) = swModel.CreateDrawViewFromModelView3(swPart.GetPathName, "*Isometric", (sw + 100 + i * 120) / 1000, sh / 2000, 0)
-        If vw(i) Is Nothing Then
-            MsgBox "Could not make a view of " & swPart.GetTitle & ".", vbExclamation, TITLE: Exit Sub
+        x = (sw + 100 + i * 150) / 1000
+        Set vw(i) = Nothing
+        If body(i).IsSheetMetal And Not baseView Is Nothing Then
+            ' flat pattern of this body: select the body in a folded view first, as in the UI
+            swModel.ClearSelection2 True
+            Set sd = swModel.SelectionManager.CreateSelectData
+            Set sd.View = baseView
+            body(i).Select2 False, sd
+            Set vw(i) = swModel.CreateFlatPatternViewFromModelView3(swPart.GetPathName, "", x, sh / 2000, 0, False, False)
+            swModel.ClearSelection2 True
+            flat(i) = Not vw(i) Is Nothing
         End If
-        Set arr(0) = body(i)
-        vw(i).Bodies = arr
-        vw(i).SetDisplayMode3 False, 3, False, True       ' shaded with edges
+        If vw(i) Is Nothing Then
+            Set vw(i) = swModel.CreateDrawViewFromModelView3(swPart.GetPathName, "*Isometric", x, sh / 2000, 0)
+            If vw(i) Is Nothing Then
+                MsgBox "Could not make a view of " & swPart.GetTitle & ".", vbExclamation, TITLE: Exit Sub
+            End If
+            Set arr(0) = body(i)
+            vw(i).Bodies = arr
+        End If
+        vw(i).SetDisplayMode3 False, 2, False, False      ' hidden lines removed
         vw(i).UseSheetScale = True
         vw(i).SetName2 VIEW_PREFIX & (i + 1)
     Next i
     swModel.ForceRebuild3 False
+    ' size of each view including its bend notes; ox, oy = outline centre - box centre (mm)
+    Dim bb As Variant
     For i = 0 To n - 1
+        bb = ViewBox(vw(i))
         o = vw(i).GetOutline
-        w0(i) = (o(2) - o(0)) * 1000: h0(i) = (o(3) - o(1)) * 1000
+        w0(i) = bb(2) - bb(0): h0(i) = bb(3) - bb(1)
+        ox(i) = (o(0) + o(2)) * 500 - (bb(0) + bb(2)) / 2
+        oy(i) = (o(1) + o(3)) * 500 - (bb(1) + bb(3)) / 2
     Next i
 
     ' ---- find room: the sheet scale first, then smaller scales ----
@@ -145,9 +174,9 @@ Sub main()
             End If
             o = vw(i).GetOutline: pos = vw(i).Position
             cx = (o(0) + o(2)) / 2: cy = (o(1) + o(3)) / 2       ' outline centre (m)
-            ' px, py = bottom-left of the view (mm)
-            pt(0) = pos(0) - cx + (px(i) + w0(i) * f / 2) / 1000
-            pt(1) = pos(1) - cy + (py(i) + h0(i) * f / 2) / 1000
+            ' px, py = bottom-left of the view's box (mm)
+            pt(0) = pos(0) - cx + (px(i) + w0(i) * f / 2 + ox(i) * f) / 1000
+            pt(1) = pos(1) - cy + (py(i) + h0(i) * f / 2 + oy(i) * f) / 1000
             vw(i).Position = pt                                  ' needs a Double array
         Next i
     End If                                                       ' else: left beside the sheet
@@ -159,7 +188,8 @@ Sub main()
         lbl = "CUT PART " & (i + 1) & vbCrLf & "QTY: " & qty(i)
         If Abs(vw(i).ScaleDecimal - sheetScale) > 0.000001 Then lbl = lbl & vbCrLf & ScaleText(vw(i))
         AddLabel vw(i), lbl
-        report = report & vbCrLf & "  Cut Part " & (i + 1) & ":  " & desc(i) & "   QTY " & qty(i)
+        report = report & vbCrLf & "  Cut Part " & (i + 1) & ":  " & desc(i) & "   QTY " & qty(i) & _
+                 IIf(flat(i), "   (flat pattern)", "   (isometric)")
     Next i
 
     swModel.ClearSelection2 True
@@ -169,7 +199,7 @@ Sub main()
         where = vbCrLf & vbCrLf & "There was not enough empty space on the sheet, so the views are " & _
                 "to the RIGHT of the sheet: drag them where you want them (labels move with them)."
     ElseIf Abs(usedScale - sheetScale) > 0.000001 Then
-        where = vbCrLf & vbCrLf & "Scale " & ScaleText(vw(0)) & " was used so the views fit on the sheet."
+        where = vbCrLf & vbCrLf & ScaleText(vw(0)) & " was used so the views fit on the sheet."
     End If
     MsgBox n & " cut part view(s) added:" & report & where & vbCrLf & vbCrLf & _
            "Save the drawing to keep them.", vbInformation, TITLE
@@ -266,7 +296,8 @@ Private Sub CollectObstacles(sw As Double, sh As Double)
     If hasTb Then AddOb tbX - 4, 0, sw, tbY + 6
 End Sub
 
-' Inside of the sheet border (mm): the innermost long lines of the sheet format, plus 3 mm.
+' Inside of the sheet border (mm): the innermost lines of the sheet format that run along most
+' of the sheet, plus 3 mm.
 ' Sheet format lines come in sheet units divided by the sheet scale.
 Private Sub FindBorder(sw As Double, sh As Double, sheetScale As Double)
     bx0 = EDGE: by0 = EDGE: bx1 = sw - EDGE: by1 = sh - EDGE
@@ -280,10 +311,10 @@ Private Sub FindBorder(sw As Double, sh As Double, sheetScale As Double)
     For i = LBound(ln) To UBound(ln) - 11 Step 12           ' 12 numbers per line, ends at 6..11
         x1 = ln(i + 6) * sheetScale * 1000: y1 = ln(i + 7) * sheetScale * 1000
         x2 = ln(i + 9) * sheetScale * 1000: y2 = ln(i + 10) * sheetScale * 1000
-        If Abs(x1 - x2) < 0.1 And Abs(y1 - y2) > sh * 0.5 Then          ' long vertical line
+        If Abs(x1 - x2) < 0.1 And Abs(y1 - y2) > sh * 0.75 Then         ' long vertical line
             If x1 < sw / 2 And x1 > l0 Then l0 = x1
             If x1 > sw / 2 And x1 < r0 Then r0 = x1
-        ElseIf Abs(y1 - y2) < 0.1 And Abs(x1 - x2) > sw * 0.5 Then      ' long horizontal line
+        ElseIf Abs(y1 - y2) < 0.1 And Abs(x1 - x2) > sw * 0.75 Then     ' long horizontal line (not the title block's)
             If y1 < sh / 2 And y1 > b0 Then b0 = y1
             If y1 > sh / 2 And y1 < t0 Then t0 = y1
         End If
@@ -342,8 +373,9 @@ End Function
 ' ---------------------------------------------------------------------------------------
 ' Label centred above the view; it belongs to the view, so it moves with it.
 Private Sub AddLabel(v As Object, txt As String)
-    Dim o As Variant, lines As Long
+    Dim o As Variant, bb As Variant, lines As Long
     o = v.GetOutline
+    bb = ViewBox(v)                                 ' above the bend notes too (mm)
     lines = UBound(Split(txt, vbCrLf)) + 1
     swModel.ClearSelection2 True
     swModel.ActivateView v.Name
@@ -361,9 +393,28 @@ Private Sub AddLabel(v As Object, txt As String)
     a.Color = 0
     On Error GoTo 0
     ' note position = top centre of the text
-    a.SetPosition2 (o(0) + o(2)) / 2, o(3) + (3 + lines * LINE_H) / 1000, 0
+    a.SetPosition2 (o(0) + o(2)) / 2, (bb(3) + 3 + lines * LINE_H) / 1000, 0
     swModel.ClearSelection2 True
 End Sub
+
+' Box around a view and the notes it owns (bend notes), in sheet mm: x0, y0, x1, y1
+Private Function ViewBox(v As Object) As Variant
+    Dim o As Variant, b(3) As Double, nt As Object, ex As Variant
+    o = v.GetOutline
+    b(0) = o(0) * 1000: b(1) = o(1) * 1000: b(2) = o(2) * 1000: b(3) = o(3) * 1000
+    Set nt = v.GetFirstNote
+    Do While Not nt Is Nothing
+        ex = nt.GetExtent
+        If Not IsEmpty(ex) Then
+            If ex(0) * 1000 < b(0) Then b(0) = ex(0) * 1000
+            If ex(1) * 1000 < b(1) Then b(1) = ex(1) * 1000
+            If ex(3) * 1000 > b(2) Then b(2) = ex(3) * 1000
+            If ex(4) * 1000 > b(3) Then b(3) = ex(4) * 1000
+        End If
+        Set nt = nt.GetNext
+    Loop
+    ViewBox = b
+End Function
 
 Private Function ScaleText(v As Object) As String
     Dim r As Variant
