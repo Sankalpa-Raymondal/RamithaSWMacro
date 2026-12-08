@@ -11,6 +11,7 @@ SOLIDWORKS macros for engineering drawings.
 | [UpdateSheetNumber](#updatesheetnumber) | Writes the sheet number (01, 02, ...) into the title block of every sheet |
 | [ViewLabels](#viewlabels) | Makes every view name belong to its own view (so it moves with it) and adds missing names |
 | [FillTitleBlock](#filltitleblock) | Fills the title block from a template file (`TitleBlockTemplate.txt`) |
+| [CutPartViews](#cutpartviews) | Adds a picture (shaded isometric view) of every cut part of a welded multibody part, with its quantity |
 
 Each macro comes as three files in the `macros` folder:
 
@@ -141,6 +142,22 @@ With `REMOVE PROJECTION = yes` in the template it also clears the **THIRD ANGLE*
 By default it **only fills empty boxes**, so text you typed is kept. To replace existing values too, set `OVERWRITE = yes` in the template. A message lists every box and what was done. The drawing is not saved.
 
 Tested on SOLIDWORKS 2026.
+
+## CutPartViews
+
+> The `.swp` for this macro isn't in the repository yet. Until it is, run `CutPartViews.swb` (Tools → Macro → Run, file type *SW VBA Macros (\*.swp; \*.swb)*).
+
+Puts a picture of **every cut part** on the drawing, so whoever welds the part can see each piece that goes into it. For multibody parts: weldments, multibody sheet metal, or plain multibody parts.
+
+1. Open the drawing of the part and run the macro.
+2. Each **cut-list item** becomes one cut part. Identical bodies are one item with a quantity. A multibody part without a cut list gets one picture per solid body.
+3. For each cut part it adds an **isometric view showing only that body**, *Shaded with Edges*, named `Cut Part 1`, `Cut Part 2`, …
+4. Each view gets a label that belongs to the view, so it moves with it: `CUT PART 1` / `QTY: 2`, plus `SCALE 1:3` when the view isn't at the sheet scale. Century Gothic 13 pt, black, on the **Text** layer.
+5. The views are placed in **empty space** on the current sheet, inside the border and clear of the other views, their dimensions, the notes and the title block. If they don't fit, a smaller scale is used for all of them. If they still don't fit, they're put to the right of the sheet for you to drag into place.
+
+Run it again after changing the part: it asks before replacing the old `Cut Part` views. A message lists the cut parts and their quantities. The drawing is not saved.
+
+Tested on SOLIDWORKS 2026 (multibody sheet-metal bracket: 4 bodies, 3 cut parts).
 
 ## Installing and running a macro in SOLIDWORKS
 
